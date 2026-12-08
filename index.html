@@ -1,0 +1,232 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Timers</title>
+<style>html,body{height:100%;overflow:hidden;background:#0f0e0a;font-family:Roboto,"Segoe UI",system-ui,sans-serif}</style>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none}
+body{font-size:clamp(11px,4.4vmin,18px);color:#f3ead8}
+button{font:inherit;color:inherit;background:#26231d;border:0;border-radius:999px;cursor:pointer}
+button:active{background:#4a3d1c}
+.view{position:absolute;inset:0;display:flex;flex-direction:column;gap:.4em;padding:.4em}
+.view[hidden]{display:none}
+#list{flex:1;min-height:0;display:flex;flex-direction:column;gap:.35em}
+.card{flex:1;min-height:0;max-height:20%;display:flex;align-items:center;gap:.45em;background:#17150f;border-radius:1em;padding:.25em .5em;position:relative}
+.ring{height:90%;max-height:4em;aspect-ratio:1;flex:none;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:4}
+.ring .bg{stroke:#35312a}.ring .fg{stroke:#ffb300;stroke-linecap:round}
+.info{flex:1;min-width:0;line-height:1.1}
+.name{font-size:.75em;color:#b9ab8c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.time{font-size:1.55em;font-variant-numeric:tabular-nums}
+.card button{flex:none;width:2.4em;height:2.4em}
+.card.paused .time{color:#8d8574}
+.card.done{animation:blink .6s steps(2,start) infinite}
+.card.done .stop{width:auto;padding:0 1em;background:#ffb300;color:#171200;font-weight:700}
+@keyframes blink{to{background:#6b4a00}}
+#add{height:2.6em;flex:none;background:#ffb300;color:#171200;font-weight:700}
+#add:disabled{background:#26231d;color:#8d8574}
+#empty{margin:auto;color:#8d8574}
+.row{display:flex;gap:.3em;flex:none}
+.row>*{flex:1;min-width:0}
+#digits{text-align:center;font-size:2em;font-variant-numeric:tabular-nums;flex:none;color:#ffb300;line-height:1.1}
+#digits small{font-size:.4em;color:#b9ab8c;margin-right:.5em}
+.chip{height:2em;font-size:.85em}
+#name{font:inherit;font-size:.85em;color:inherit;background:#17150f;border:1px solid #35312a;border-radius:999px;padding:0 .8em;height:2.2em;user-select:text}
+#names .chip{background:#17150f;font-size:.7em}
+#pad{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(4,1fr);gap:.2em}
+#pad button{background:#17150f;font-size:1.2em;border-radius:.6em;min-height:0}
+#start{background:#ffb300;color:#171200;font-weight:700;height:2.5em;flex:2}
+#cancel{height:2.5em}
+</style>
+
+<div class="view" id="main">
+  <div id="list"></div>
+  <button id="add">+ Nuevo timer</button>
+</div>
+
+<div class="view" id="editor" hidden>
+  <div id="digits"></div>
+  <div class="row" id="presets"></div>
+  <input id="name" maxlength="20" placeholder="Nombre (opcional)">
+  <div class="row" id="names"></div>
+  <div id="pad"></div>
+  <div class="row"><button id="cancel">Cancelar</button><button id="start">Iniciar</button></div>
+</div>
+
+<script>
+(function () {
+  var MAX = 5, PAGE = 'timers', C = 2 * Math.PI * 18;
+  var timers = [], seq = 0, typed = '', audio = null, lastBeep = 0;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+  function button(parent, label, cls, fn) {
+    var b = el('button', cls, label);
+    b.onclick = fn;
+    parent.appendChild(b);
+    return b;
+  }
+  function fmt(ms) {
+    var s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    var two = function (n) { return (n < 10 ? '0' : '') + n; };
+    return (h ? h + ':' + two(m) : m) + ':' + two(s % 60);
+  }
+  // el audio solo puede arrancar a partir de un toque
+  function unlock() {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  }
+  addEventListener('pointerdown', unlock, true);
+
+  function beep() {
+    if (!audio) return;
+    [0, .18, .36].forEach(function (at) {
+      var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+      o.type = 'square';
+      o.frequency.value = 988;
+      g.gain.setValueAtTime(.35, t);
+      g.gain.exponentialRampToValueAtTime(.001, t + .14);
+      o.connect(g); g.connect(audio.destination);
+      o.start(t); o.stop(t + .15);
+    });
+  }
+
+  function left(t) { return t.paused ? t.rest : Math.max(0, t.end - Date.now()); }
+
+  function create(ms, name) {
+    if (timers.length >= MAX) return;
+    timers.push({ id: ++seq, name: name || 'Timer ' + seq, base: ms, total: ms, end: Date.now() + ms, rest: ms, paused: false, done: false });
+    render();
+  }
+  function remove(t) { timers.splice(timers.indexOf(t), 1); render(); }
+  function toggle(t) {
+    if (t.paused) t.end = Date.now() + t.rest; else t.rest = left(t);
+    t.paused = !t.paused;
+    render();
+  }
+  function plus(t) {
+    if (t.done) { t.done = false; t.total = 60000; t.end = Date.now() + 60000; t.paused = false; }
+    else { t.total += 60000; if (t.paused) t.rest += 60000; else t.end += 60000; }
+    render();
+  }
+  function restart(t) {
+    t.done = false; t.total = t.rest = t.base; t.end = Date.now() + t.base; t.paused = false;
+    render();
+  }
+
+  // guardado: cada timer lleva su hora de fin, así que al recargar sigue contando bien
+  var KEY = 'pb-timers';
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ seq: seq, timers: timers.map(function (t) {
+        return { id: t.id, name: t.name, base: t.base, total: t.total, end: t.end, rest: t.rest, paused: t.paused, done: t.done };
+      }) }));
+    } catch (e) {}
+  }
+  function load() {
+    try {
+      var d = JSON.parse(localStorage.getItem(KEY));
+      if (d && Array.isArray(d.timers)) { timers = d.timers.slice(0, MAX); seq = d.seq || timers.length; }
+    } catch (e) {}
+  }
+
+  function render() {
+    save();
+    var list = $('list');
+    list.textContent = '';
+    if (!timers.length) list.appendChild(el('div', '', 'Sin timers')).id = 'empty';
+    timers.forEach(function (t) {
+      var card = el('div', 'card' + (t.paused ? ' paused' : '') + (t.done ? ' done' : ''));
+      card.insertAdjacentHTML('beforeend', '<svg class="ring" viewBox="0 0 40 40"><circle class="bg" cx="20" cy="20" r="18"/><circle class="fg" cx="20" cy="20" r="18" stroke-dasharray="' + C + '"/></svg>');
+      var info = el('div', 'info');
+      info.appendChild(el('div', 'name', t.name));
+      t.timeEl = info.appendChild(el('div', 'time'));
+      t.ringEl = card.querySelector('.fg');
+      card.appendChild(info);
+      if (t.done) {
+        button(card, 'Parar', 'stop', function () { remove(t); });
+      } else {
+        button(card, t.paused ? '▶' : '❚❚', '', function () { toggle(t); });
+      }
+      button(card, '+1', '', function () { plus(t); });
+      button(card, '↺', '', function () { restart(t); });
+      if (!t.done) button(card, '✕', '', function () { remove(t); });
+      list.appendChild(card);
+    });
+    $('add').disabled = timers.length >= MAX;
+    $('add').textContent = timers.length >= MAX ? 'Máximo ' + MAX + ' timers' : '+ Nuevo timer';
+    paint();
+  }
+
+  function paint() {
+    timers.forEach(function (t) {
+      var ms = left(t);
+      t.timeEl.textContent = fmt(ms);
+      t.ringEl.style.strokeDashoffset = C * (1 - ms / t.total);
+    });
+  }
+
+  function tick() {
+    var fired = false;
+    timers.forEach(function (t) {
+      if (!t.done && !t.paused && left(t) <= 0) { t.done = true; fired = true; }
+    });
+    if (fired) {
+      if (window.phonebox) phonebox.goto(PAGE);
+      show(false);
+      render();
+    } else paint();
+    if (timers.some(function (t) { return t.done; }) && Date.now() - lastBeep > 1200) { lastBeep = Date.now(); beep(); }
+  }
+
+  // ---- editor: los dígitos entran por la derecha, como en el reloj de Android
+  function typedMs() {
+    var s = ('000000' + typed).slice(-6);
+    return ((+s.slice(0, 2)) * 3600 + (+s.slice(2, 4)) * 60 + (+s.slice(4))) * 1000;
+  }
+  function digits() {
+    var s = ('000000' + typed).slice(-6);
+    $('digits').innerHTML = s.slice(0, 2) + '<small>h</small>' + s.slice(2, 4) + '<small>m</small>' + s.slice(4) + '<small>s</small>';
+  }
+  function show(editing) {
+    $('main').hidden = editing;
+    $('editor').hidden = !editing;
+    if (editing) { typed = ''; $('name').value = ''; digits(); }
+    else $('name').blur();
+  }
+  function press(k) {
+    if (k === '⌫') typed = typed.slice(0, -1);
+    else typed = (typed + k).replace(/^0+/, '').slice(0, 6);
+    digits();
+  }
+
+  [1, 5, 10, 15].forEach(function (m) {
+    button($('presets'), m + ' min', 'chip', function () { create(m * 60000, $('name').value.trim()); show(false); });
+  });
+  ['Horno', 'Impresora', 'Comida', 'Pausa'].forEach(function (n) {
+    button($('names'), n, 'chip', function () { $('name').value = n; });
+  });
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', '⌫'].forEach(function (k) {
+    button($('pad'), k, '', function () { press(k); });
+  });
+  $('add').onclick = function () { show(true); };
+  $('cancel').onclick = function () { show(false); };
+  $('start').onclick = function () {
+    var ms = typedMs();
+    if (!ms) return;
+    create(ms, $('name').value.trim());
+    show(false);
+  };
+
+  load();
+  render();
+  setInterval(tick, 250);
+})();
+</script>
+
