@@ -206,7 +206,7 @@ button:active{background:#4a3d1c}
     digits();
   }
 
-  [1, 5, 10, 15].forEach(function (m) {
+  [5, 15, 30, 60].forEach(function (m) {
     button($('presets'), m + ' min', 'chip', function () { create(m * 60000, $('name').value.trim()); show(false); });
   });
   ['Horno', 'Impresora', 'Comida', 'Pausa'].forEach(function (n) {
