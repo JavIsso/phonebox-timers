@@ -19,6 +19,7 @@ button:active{background:#4a3d1c}
 .info{flex:1;min-width:0;line-height:1.1}
 .name{font-size:.75em;color:#b9ab8c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .time{font-size:1.55em;font-variant-numeric:tabular-nums}
+.endat{font-size:.7em;color:#b9ab8c;font-variant-numeric:tabular-nums;line-height:1.2}
 .card button{flex:none;width:2.4em;height:2.4em}
 .card.paused .time{color:#8d8574}
 .card.done{animation:blink .6s steps(2,start) infinite}
@@ -147,6 +148,7 @@ button:active{background:#4a3d1c}
       var info = el('div', 'info');
       info.appendChild(el('div', 'name', t.name));
       t.timeEl = info.appendChild(el('div', 'time'));
+      t.endEl = info.appendChild(el('div', 'endat'));
       t.ringEl = card.querySelector('.fg');
       card.appendChild(info);
       if (t.done) {
@@ -168,6 +170,9 @@ button:active{background:#4a3d1c}
     timers.forEach(function (t) {
       var ms = left(t);
       t.timeEl.textContent = fmt(ms);
+      var d = new Date(t.paused ? Date.now() + t.rest : t.end);
+      t.endEl.textContent = '⏰ ' + (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+      t.endEl.style.visibility = t.paused ? 'hidden' : 'visible';
       t.ringEl.style.strokeDashoffset = C * (1 - ms / t.total);
     });
   }
